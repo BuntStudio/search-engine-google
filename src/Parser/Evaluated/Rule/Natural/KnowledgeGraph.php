@@ -117,6 +117,25 @@ class KnowledgeGraph implements \Serps\SearchEngine\Google\Parser\ParsingRuleInt
                 $data['link'] = $links->item(0)->getAttribute('href');
             }
         }
+        // 1an339rh6e0: local-panel Website button keyed on ssk (its class went n1obkb mI8Pwc -> cevG5 NJ7wce
+        // ~2026-09-25, ssk survived; 14:4 is Call), and the store panel's ShoppingMerchantWebsite link.
+        if ($links->length == 0) {
+            $links = $dom->getXpath()->query(
+                "descendant::div[@ssk='14:0_local_action']/a | descendant::a[ancestor::*[@data-attrid='ShoppingMerchantWebsite']]",
+                $node
+            );
+            if ($links->length > 0) {
+                $data['link'] = $links->item(0)->getAttribute('href');
+            }
+        }
+        if (isset($data['link']) && $links->length > 0 && $links->item(0) instanceof \DOMElement) {
+            $resolved = $this->resolveRedirectLink($data['link'], $links->item(0));
+            if ($resolved === null) {
+                unset($data['link']);
+            } else {
+                $data['link'] = $resolved;
+            }
+        }
         // Entity name first (2026-10-01, #869f83wkf): div[data-attrid='subtitle'] is the entity TYPE
         // line ("Fruit", "4-star hotel"), so preferring it stored the type on ~78% of panels. The
         // subtitle chain below stays as the fallback, so presence never regresses.
@@ -269,6 +288,37 @@ class KnowledgeGraph implements \Serps\SearchEngine\Google\Parser\ParsingRuleInt
         $href = $found->length > 0 ? $found->item(0)->getAttribute('href') : null;
 
         return ['nodeList' => $found, 'href' => $href];
+    }
+
+    /**
+     * 1an339rh6e0: turn a Google-relative panel link into the site it points to, or null when it can't.
+     *
+     * /url?q=<dest> carries the destination as a query param. /goto?url=<token> (store panels) is not
+     * decodable offline, so fall back to the anchor's visible text, which on those panels is the bare
+     * domain ("www.comfy-socks.com") — same trade-off as SGEWidget::resolveGotoVisibleUrl(). Absolute
+     * hrefs are returned unchanged.
+     */
+    protected function resolveRedirectLink($href, \DOMElement $anchor)
+    {
+        if (!is_string($href) || $href === '' || $href[0] !== '/') {
+            return $href;
+        }
+
+        if (strncmp($href, '/url?', 5) === 0) {
+            parse_str((string) parse_url($href, PHP_URL_QUERY), $params);
+            foreach (['q', 'url'] as $key) {
+                if (!empty($params[$key]) && is_string($params[$key]) && preg_match('~^https?://~i', $params[$key])) {
+                    return $params[$key];
+                }
+            }
+        }
+
+        $text = trim(preg_replace('/\s+/u', ' ', $anchor->textContent));
+        if (preg_match('~^(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:/\S*)?$~i', $text)) {
+            return stripos($text, 'http') === 0 ? $text : 'https://' . $text;
+        }
+
+        return null;
     }
 
     protected function detectGeneralPresentationText(GoogleDom $googleDOM, \DomElement $group)
