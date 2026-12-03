@@ -38,6 +38,7 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
     protected $jslDhCallsCount = 0;
     protected $aioIdFound = false;
     protected $loaderShell = false;
+    protected $generatingPlaceholder = false;
 
     // Per-widget counters for /goto citation hrefs (flushed to Logger in extractWidgetData)
     protected $gotoCitationLinksRecovered = 0;
@@ -115,6 +116,18 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
     protected function isWidgetLoaded(GoogleDom $dom, $node, $useDbRules = self::MODE_HARDCODED, $isMobile = false)
     {
         $this->loaderShell = false;
+        $this->generatingPlaceholder = false;
+
+        // 1an339rhqf1: Google's "Generating" placeholder, captured before the answer rendered, can sit next to an
+        // aimc container that holds no answer, which the checks below would accept. A visible "Generating"
+        // progress bar inside the AIO root means the answer has not loaded (0 of 46 rendered AIOs carry one).
+        $generating = $dom->xpathQuery('descendant::*[@role="progressbar" and @aria-label="Generating"]', $node);
+        foreach ($generating as $bar) {
+            if ($this->isElementVisible($bar)) {
+                $this->generatingPlaceholder = true;
+                return false;
+            }
+        }
 
         // Widget loaded checks remain hardcoded — they have complex positional semantics
         // (progressbar visibility → return false, folsrch presence → return true, bsmXxe fallback → return true)
@@ -254,9 +267,9 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
 
         // If widget is not loaded (progressbar visible), don't extract content
         if (!$data[NaturalResultType::SGE_WIDGET_LOADED]) {
-            $data[NaturalResultType::SGE_WIDGET_DIAGNOSTICS]['widget_not_loaded_reason'] = $this->loaderShell
-                ? 'folsrch_response_without_answer'
-                : 'progressbar_visible_or_no_folsrch';
+            $data[NaturalResultType::SGE_WIDGET_DIAGNOSTICS]['widget_not_loaded_reason'] = $this->generatingPlaceholder
+                ? 'generating_placeholder'
+                : ($this->loaderShell ? 'folsrch_response_without_answer' : 'progressbar_visible_or_no_folsrch');
             $data[NaturalResultType::SGE_WIDGET_DIAGNOSTICS]['jsl_dh_calls_count'] = $this->jslDhCallsCount;
             return $data;
         }
