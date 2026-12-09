@@ -85,6 +85,7 @@ class ClassicalResult extends AbstractRuleDesktop implements ParsingRuleInterfac
 
     protected function getNaturalResultsXPath(): string
     {
+        // Last clause (869euapqg): a "web result with site links" wrapped in a bare Ww4FFb (no vt6azd), e.g. juicycouture.com.
         $defaultXPath = "descendant::*[contains(concat(' ', normalize-space(@class), ' '), ' g ') or
         (
             (contains(concat(' ', normalize-space(@class), ' '), ' wHYlTd ') or
@@ -92,7 +93,15 @@ class ClassicalResult extends AbstractRuleDesktop implements ParsingRuleInterfac
             contains(concat(' ', normalize-space(@class), ' '), ' Ww4FFb vt6azd ')
         ) and
         not(contains(concat(' ', normalize-space(@class), ' '), ' k6t1jb ')) and
-        not(contains(concat(' ', normalize-space(@class), ' '), ' jmjoTe '))) or contains(concat(' ', normalize-space(@class), ' '), ' MYVUIe ')]";
+        not(contains(concat(' ', normalize-space(@class), ' '), ' jmjoTe '))) or contains(concat(' ', normalize-space(@class), ' '), ' MYVUIe ') or
+        (
+            contains(concat(' ', normalize-space(@class), ' '), ' Ww4FFb ') and
+            not(contains(concat(' ', normalize-space(@class), ' '), ' vt6azd ')) and
+            not(contains(concat(' ', normalize-space(@class), ' '), ' wHYlTd ')) and
+            not(contains(concat(' ', normalize-space(@class), ' '), ' k6t1jb ')) and
+            not(contains(concat(' ', normalize-space(@class), ' '), ' jmjoTe ')) and
+            descendant::*[contains(concat(' ', normalize-space(@class), ' '), ' kbSIic ')]
+        )]";
 
         if (self::$currentSiteId === null) {
             return $defaultXPath;
