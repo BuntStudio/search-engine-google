@@ -634,12 +634,24 @@ class TranslateService
         $this->initSerpFeaturesDefaultResponse();
         $this->response['position'] = self::DEFAULT_POSITION;
         $processLast = [];
+        // 869euapqg: big sitelinks are emitted right after the organic result that owns them.
+        $lastAcceptedRank = null;
+        $this->response['site_links_big_ranks'] = [];
         foreach ($results->getItems() as $itemPosition => $item) {
 
             if ($item->is(NaturalResultType::CLASSICAL) || $item->is(NaturalResultType::CLASSICAL_MOBILE)) {
+                $rankBefore = $rank;
                 $this->processClassicalResult($item, $rank);
+                $lastAcceptedRank = $rank > $rankBefore ? $rank : null;
 
                 continue;
+            }
+
+            if (($item->is(NaturalResultType::SITE_LINKS_BIG) || $item->is(NaturalResultType::SITE_LINKS_BIG_MOBILE))
+                && $lastAcceptedRank !== null
+                && !in_array($lastAcceptedRank, $this->response['site_links_big_ranks'], true)
+            ) {
+                $this->response['site_links_big_ranks'][] = $lastAcceptedRank;
             }
 
             // Log parameters for debug if the parser has exceptions as result
