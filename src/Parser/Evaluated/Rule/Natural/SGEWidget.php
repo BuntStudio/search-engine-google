@@ -915,12 +915,15 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
      */
     protected function processAimcSourceChips(\DOMDocument $originalDom, array &$urls, array &$data)
     {
-        $comments = (new \DOMXPath($originalDom))->query('//*[@jsname="ZLxsqf" or @id="eKIzJc"]//*[@data-subtree="aimc"]//comment()[starts-with(., "TgQPHd|||[[")]');
+        $comments = (new \DOMXPath($originalDom))->query('//*[@jsname="ZLxsqf" or @id="eKIzJc"]//*[@data-subtree="aimc"]//comment()[starts-with(., "TgQPHd|||")]');
         if (!$comments) {
             return;
         }
         foreach ($comments as $comment) {
-            $json = html_entity_decode(substr($comment->nodeValue, strlen('TgQPHd|||')), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $json = self::aimcChipJson($comment->nodeValue);
+            if ($json === null) {
+                continue;
+            }
             $tuple = json_decode($json, true);
             $tuple = isset($tuple[0]) && is_array($tuple[0]) ? $tuple[0] : null;
             if ($tuple === null || !isset($tuple[4], $tuple[7]) || !is_string($tuple[4]) || !is_string($tuple[7])
@@ -959,8 +962,11 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
             return;
         }
 
-        foreach ($xpath->query($subtree . '//comment()[starts-with(., "TgQPHd|||[[")]') as $comment) {
-            $json = html_entity_decode(substr($comment->nodeValue, strlen('TgQPHd|||')), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        foreach ($xpath->query($subtree . '//comment()[starts-with(., "TgQPHd|||")]') as $comment) {
+            $json = self::aimcChipJson($comment->nodeValue);
+            if ($json === null) {
+                continue;
+            }
             $tuple = json_decode($json, true);
             $tuple = isset($tuple[0]) && is_array($tuple[0]) ? $tuple[0] : null;
             if ($tuple === null || !isset($tuple[0], $tuple[1]) || !is_string($tuple[0]) || !isset($chipUuids[$tuple[0]]) || !is_array($tuple[1])) {
@@ -997,6 +1003,19 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
                 'domain_only' => $domainOnly,
             ];
         }
+    }
+
+    /**
+     * JSON part of a `TgQPHd|||[[…]]` chip comment. Since ~12-11 Google may put a key between the
+     * pipes and the payload (`TgQPHd|||kB0Yic|[[…]]`); null when the comment carries no tuple.
+     */
+    protected static function aimcChipJson($commentValue)
+    {
+        if (!preg_match('~^TgQPHd\|\|\|(?:[A-Za-z0-9_-]+\|)?(\[\[.*)$~s', $commentValue, $m)) {
+            return null;
+        }
+
+        return html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }
 
     protected function redirectTokenUrl($href)
