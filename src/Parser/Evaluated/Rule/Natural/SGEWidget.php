@@ -877,6 +877,7 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
 
     /**
      * Google's own props for a redirect link: `<a href="/url?…url=CAES…">…</a><!--TgQPHd|||[["<deep url>",…`.
+     * Since ~12-05 the payload may carry a key: `TgQPHd|||kB0Yic|[[…` (see aimcChipJson).
      * Read from the untouched page — the injected widget copy carries empty `[]` payloads. The
      * CAES token is per request, so it only joins within this page, never across captures.
      */
@@ -887,7 +888,7 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
             return $index;
         }
         $page = str_replace(['\\x3c', '\\x3e', '\\x22', '\\u003d', '\\u0026', '\\/', '\\"'], ['<', '>', '"', '=', '&', '/', '"'], $pageHtml);
-        if (!preg_match_all('~<!--TgQPHd[^|]{0,160}?\|\|\|\s*\[\s*\[\s*(?:&quot;|")(https?://[^"\s]+?)(?:&quot;|")~', $page, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+        if (!preg_match_all('~<!--TgQPHd[^|]{0,160}?\|\|\|\s*(?:[A-Za-z0-9_-]+\|)?\[\s*\[\s*(?:&quot;|")(https?://[^"\s]+?)(?:&quot;|")~', $page, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
             return $index;
         }
         foreach ($matches as $match) {
@@ -915,12 +916,15 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
      */
     protected function processAimcSourceChips(\DOMDocument $originalDom, array &$urls, array &$data)
     {
-        $comments = (new \DOMXPath($originalDom))->query('//*[@jsname="ZLxsqf" or @id="eKIzJc"]//*[@data-subtree="aimc"]//comment()[starts-with(., "TgQPHd|||[[")]');
+        $comments = (new \DOMXPath($originalDom))->query('//*[@jsname="ZLxsqf" or @id="eKIzJc"]//*[@data-subtree="aimc"]//comment()[starts-with(., "TgQPHd|||")]');
         if (!$comments) {
             return;
         }
         foreach ($comments as $comment) {
-            $json = html_entity_decode(substr($comment->nodeValue, strlen('TgQPHd|||')), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $json = self::aimcChipJson($comment->nodeValue);
+            if ($json === null) {
+                continue;
+            }
             $tuple = json_decode($json, true);
             $tuple = isset($tuple[0]) && is_array($tuple[0]) ? $tuple[0] : null;
             if ($tuple === null || !isset($tuple[4], $tuple[7]) || !is_string($tuple[4]) || !is_string($tuple[7])
@@ -959,8 +963,11 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
             return;
         }
 
-        foreach ($xpath->query($subtree . '//comment()[starts-with(., "TgQPHd|||[[")]') as $comment) {
-            $json = html_entity_decode(substr($comment->nodeValue, strlen('TgQPHd|||')), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        foreach ($xpath->query($subtree . '//comment()[starts-with(., "TgQPHd|||")]') as $comment) {
+            $json = self::aimcChipJson($comment->nodeValue);
+            if ($json === null) {
+                continue;
+            }
             $tuple = json_decode($json, true);
             $tuple = isset($tuple[0]) && is_array($tuple[0]) ? $tuple[0] : null;
             if ($tuple === null || !isset($tuple[0], $tuple[1]) || !is_string($tuple[0]) || !isset($chipUuids[$tuple[0]]) || !is_array($tuple[1])) {
@@ -997,6 +1004,19 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
                 'domain_only' => $domainOnly,
             ];
         }
+    }
+
+    /**
+     * JSON part of a `TgQPHd|||[[…]]` chip comment. Since ~12-11 Google may put a key between the
+     * pipes and the payload (`TgQPHd|||kB0Yic|[[…]]`); null when the comment carries no tuple.
+     */
+    protected static function aimcChipJson($commentValue)
+    {
+        if (!preg_match('~^TgQPHd\|\|\|(?:[A-Za-z0-9_-]+\|)?(\[\[.*)$~s', $commentValue, $m)) {
+            return null;
+        }
+
+        return html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }
 
     protected function redirectTokenUrl($href)
