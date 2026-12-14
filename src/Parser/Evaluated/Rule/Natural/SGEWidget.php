@@ -877,6 +877,7 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
 
     /**
      * Google's own props for a redirect link: `<a href="/url?…url=CAES…">…</a><!--TgQPHd|||[["<deep url>",…`.
+     * Since ~12-05 the payload may carry a key: `TgQPHd|||kB0Yic|[[…` (see aimcChipJson).
      * Read from the untouched page — the injected widget copy carries empty `[]` payloads. The
      * CAES token is per request, so it only joins within this page, never across captures.
      */
@@ -887,7 +888,7 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
             return $index;
         }
         $page = str_replace(['\\x3c', '\\x3e', '\\x22', '\\u003d', '\\u0026', '\\/', '\\"'], ['<', '>', '"', '=', '&', '/', '"'], $pageHtml);
-        if (!preg_match_all('~<!--TgQPHd[^|]{0,160}?\|\|\|\s*\[\s*\[\s*(?:&quot;|")(https?://[^"\s]+?)(?:&quot;|")~', $page, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+        if (!preg_match_all('~<!--TgQPHd[^|]{0,160}?\|\|\|\s*(?:[A-Za-z0-9_-]+\|)?\[\s*\[\s*(?:&quot;|")(https?://[^"\s]+?)(?:&quot;|")~', $page, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
             return $index;
         }
         foreach ($matches as $match) {
