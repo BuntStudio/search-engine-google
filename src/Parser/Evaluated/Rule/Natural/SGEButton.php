@@ -22,6 +22,11 @@ class SGEButton implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
 
     public function match(GoogleDom $dom, \Serps\Core\Dom\DomElement $node, $useDbRules = 0)
     {
+        // 1an339rk1b2: an AIO root inside People Also Ask is a PAA answer, not the page's AIO.
+        if (SGEWidget::isInsidePeopleAlsoAsk($dom, $node)) {
+            return self::RULE_MATCH_NOMATCH;
+        }
+
         if ($useDbRules > 0) {
             // Candidate testing (mode 3) consults the heal candidate so a renamed
             // container can validate; other DB modes use live rules as before.

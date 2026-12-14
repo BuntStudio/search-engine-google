@@ -58,8 +58,24 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
         return $isMobile ? 'sge_widget_mobile' : 'sge_widget';
     }
 
+    /**
+     * 1an339rk1b2: Google renders expanded People Also Ask answers with the AIO component (#eKIzJc / ZLxsqf),
+     * so an AIO root inside a related-question-pair is a PAA answer, not the page's AI Overview.
+     */
+    public static function isInsidePeopleAlsoAsk(GoogleDom $dom, $node)
+    {
+        return $dom->getXpath()->query(
+            "ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' related-question-pair ')]",
+            $node
+        )->length > 0;
+    }
+
     public function match(GoogleDom $dom, \Serps\Core\Dom\DomElement $node, $useDbRules = self::MODE_HARDCODED)
     {
+        if (self::isInsidePeopleAlsoAsk($dom, $node)) {
+            return self::RULE_MATCH_NOMATCH;
+        }
+
         if ($useDbRules === self::MODE_DATABASE || $useDbRules === self::MODE_CANDIDATE_TESTING) {
             // Candidate testing (mode 3) consults the heal candidate so a renamed
             // container can validate; mode 1 uses live rules as before.
