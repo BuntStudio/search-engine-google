@@ -16,7 +16,8 @@ class DesktopV3Goto implements ParsingRuleByVersionInterface
 
             if (!empty($aTag) && $aTag->length > 0) {
                 $citeValue = $aTag->item(0)->getNodeValue();
-                $citeValue = explode(' › ', $citeValue)[0];
+                // Only the site, whatever separates it from the breadcrumb ("›", a garbled "›", "·").
+                $citeValue = preg_split('/\s+/u', trim($citeValue))[0];
                 $citeValue = rtrim($citeValue, ' .');
 
                 $link = \Utils::removeParamFromUrl(
