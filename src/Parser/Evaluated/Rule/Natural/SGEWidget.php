@@ -259,6 +259,7 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
                 'chip_payload_fallback_links' => 0,
                 'aimc_source_chip_fallback_links' => 0,
                 'aimc_chip_card_fallback_links' => 0,
+                'aimc_goto_chip_fallback_links' => 0,
             ],
         ];
 
@@ -379,6 +380,13 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
         if (empty($data[NaturalResultType::SGE_WIDGET_LINKS])) {
             $this->processAimcChipCards($originalDom, $urls, $data);
             $data[NaturalResultType::SGE_WIDGET_DIAGNOSTICS]['aimc_chip_card_fallback_links'] = count($data[NaturalResultType::SGE_WIDGET_LINKS]);
+        }
+
+        // Dec 2026 (869ffxgvc): the chips' links are encrypted /goto, so the readers above find nothing.
+        // Mostly domain-only citations, so it runs last: any reader that finds a real URL wins.
+        if (empty($data[NaturalResultType::SGE_WIDGET_LINKS])) {
+            $this->processAimcGotoChips($originalDom, $pageHtml, $urls, $data);
+            $data[NaturalResultType::SGE_WIDGET_DIAGNOSTICS]['aimc_goto_chip_fallback_links'] = count($data[NaturalResultType::SGE_WIDGET_LINKS]);
         }
 
 //        if (!empty($urls)) {
@@ -837,18 +845,27 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
         }
 
         foreach (['data-src', 'src'] as $attr) {
-            $src = html_entity_decode((string) $img->item(0)->getAttribute($attr), ENT_QUOTES);
-            if (strpos($src, 'faviconV2?') === false) {
-                continue;
-            }
-            parse_str((string) parse_url($src, PHP_URL_QUERY), $query);
-            $origin = isset($query['url']) && is_string($query['url']) ? $query['url'] : '';
-            if (preg_match('~^https?://[^/?#\s]+~i', $origin, $m) && !self::isGoogleInternalUrl($m[0])) {
-                return $m[0];
+            $origin = self::faviconOrigin(html_entity_decode((string) $img->item(0)->getAttribute($attr), ENT_QUOTES));
+            if ($origin !== null) {
+                return $origin;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Origin (scheme + host) named by the url= of a faviconV2 image URL; null for anything else.
+     */
+    protected static function faviconOrigin($src)
+    {
+        if (!is_string($src) || strpos($src, 'faviconV2?') === false) {
+            return null;
+        }
+        parse_str((string) parse_url($src, PHP_URL_QUERY), $query);
+        $origin = isset($query['url']) && is_string($query['url']) ? $query['url'] : '';
+
+        return preg_match('~^https?://[^/?#\s]+~i', $origin, $m) && !self::isGoogleInternalUrl($m[0]) ? $m[0] : null;
     }
 
     /**
@@ -961,6 +978,130 @@ class SGEWidget implements \Serps\SearchEngine\Google\Parser\ParsingRuleInterfac
                 'domain_only' => false,
             ];
         }
+    }
+
+    /**
+     * Citations of an aimc AIO whose links are `/goto?url=CAES…`, which cannot be decoded: the source is
+     * attributed to its origin (domain_only). A chip shows one site and hides the rest in cards with the
+     * same uuid, so a chip with cards yields its cards, and a chip without any yields its favicon origin.
+     */
+    protected function processAimcGotoChips(\DOMDocument $originalDom, $pageHtml, array &$urls, array &$data)
+    {
+        $chips = [];
+        $cards = [];
+        foreach ($this->aimcTuples($originalDom, $pageHtml) as $tuple) {
+            if (!isset($tuple[0]) || !is_string($tuple[0])) {
+                continue;
+            }
+            // An empty favicon is a chip that shows no site of its own: only its cards count.
+            if (!isset($tuple[1]) && isset($tuple[4]) && is_string($tuple[4])) {
+                if (!isset($chips[$tuple[0]])) {
+                    $chips[$tuple[0]] = [
+                        'title' => isset($tuple[5]) && is_string($tuple[5]) ? $tuple[5] : '',
+                        'origin' => (string) self::faviconOrigin($tuple[4]),
+                        'link' => isset($tuple[7]) && is_string($tuple[7]) ? $tuple[7] : '',
+                        'headline' => null,
+                    ];
+                }
+            } elseif (isset($tuple[1]) && is_array($tuple[1]) && isset($tuple[1][3], $tuple[1][5]) && is_string($tuple[1][3]) && is_string($tuple[1][5])) {
+                // The page title belongs in headline; title stays the site label (869e8j95u).
+                $title = isset($tuple[1][0]) && is_string($tuple[1][0]) ? trim($tuple[1][0]) : '';
+                $cards[$tuple[0]][] = [
+                    'title' => self::hostKey((string) parse_url($tuple[1][3], PHP_URL_HOST)),
+                    'origin' => $tuple[1][3],
+                    'link' => $tuple[1][5],
+                    'headline' => $title !== '' ? $title : null,
+                ];
+            }
+        }
+
+        foreach ($chips as $uuid => $chip) {
+            foreach (isset($cards[$uuid]) ? $cards[$uuid] : [$chip] as $source) {
+                $domainOnly = false;
+                $url = self::googleProductViewerUrl($source['link']);
+                if ($url === null && preg_match('~^https?://~', $source['link']) && !self::isGoogleInternalUrl($source['link'])) {
+                    $url = $this->cleanUrlHash($source['link']);
+                }
+                if ($url === null && preg_match('~^https?://[^/?#\s]+~i', $source['origin'], $m) && !self::isGoogleInternalUrl($m[0])) {
+                    $url = $m[0];
+                    $domainOnly = true;
+                }
+                if ($url === null || !filter_var($url, FILTER_VALIDATE_URL) || in_array($url, $urls)) {
+                    continue;
+                }
+                if ($domainOnly) {
+                    $this->gotoCitationLinksRecovered++;
+                }
+                $urls[] = $url;
+                $data[NaturalResultType::SGE_WIDGET_LINKS][] = [
+                    'title' => $source['title'],
+                    'url' => $url,
+                    'html' => '',
+                    'headline' => $source['headline'] !== null ? $source['headline'] : $this->headlineFor($source['link'], $url, ''),
+                    'domain_only' => $domainOnly,
+                ];
+            }
+        }
+    }
+
+    /**
+     * Source tuples of the aimc AIO in page order: from its comments, and from the jsl.dh() payloads that
+     * fill elements inside it (most chips and cards arrive that way). AIOs inside People Also Ask are not
+     * the page's AIO.
+     */
+    protected function aimcTuples(\DOMDocument $originalDom, $pageHtml)
+    {
+        $root = '//*[(@jsname="ZLxsqf" or @id="eKIzJc") and not(ancestor::*[contains(concat(" ", normalize-space(@class), " "), " related-question-pair ")])]//*[@data-subtree="aimc"]';
+        $nodes = (new \DOMXPath($originalDom))->query($root . '//comment()[starts-with(., "TgQPHd|||")] | ' . $root . '//*[@id]');
+        if (!$nodes || $nodes->length === 0) {
+            return [];
+        }
+
+        $payloads = [];
+        if (preg_match_all('~\[\{id:[\'"]([^\'"]+)[\'"]\},function\(\)\{(?:window\.)?jsl\.dh\(this\.id,([\'"])(.*?)\2\);?\}~s', $pageHtml, $calls, PREG_SET_ORDER)) {
+            foreach ($calls as $call) {
+                if (strpos($call[3], 'TgQPHd|||') !== false) {
+                    $payloads[$call[1]] = $call[3];
+                }
+            }
+        }
+
+        $tuples = [];
+        foreach ($nodes as $node) {
+            $comments = [];
+            if ($node instanceof \DOMComment) {
+                $comments[] = $node->nodeValue;
+            } elseif (isset($payloads[$node->getAttribute('id')])
+                && preg_match_all('~<!--(TgQPHd\|\|\|.*?)-->~s', self::unescapeJsString($payloads[$node->getAttribute('id')]), $m)) {
+                $comments = $m[1];
+            }
+            foreach ($comments as $comment) {
+                $json = self::aimcChipJson($comment);
+                $tuple = $json === null ? null : json_decode($json, true);
+                if (isset($tuple[0]) && is_array($tuple[0])) {
+                    $tuples[] = $tuple[0];
+                }
+            }
+        }
+
+        return $tuples;
+    }
+
+    /**
+     * Exactly one level of JS string escaping. decodeJslHtml() also url-decodes and strips comments,
+     * which breaks the JSON inside them.
+     */
+    protected static function unescapeJsString($value)
+    {
+        return (string) preg_replace_callback('~\\\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|(.))~s', function ($m) {
+            if (isset($m[3])) {
+                $controls = ['n' => "\n", 'r' => "\r", 't' => "\t"];
+
+                return isset($controls[$m[3]]) ? $controls[$m[3]] : $m[3];
+            }
+
+            return (string) mb_chr(hexdec($m[1] !== '' ? $m[1] : $m[2]), 'UTF-8');
+        }, $value);
     }
 
     /**
